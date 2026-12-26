@@ -236,11 +236,143 @@ static void sws_unlock_flash(tlsr_ctx_t *ctx) {
     vTaskDelay(pdMS_TO_TICKS(20));
 }
 
+#define B85_PIN_PA0     0x00U
+#define B85_PIN_PB1     0x09U
+
+typedef struct {
+    uint8_t  id;
+    uint8_t  group;     /* 0=A, 1=B, 2=C, 3=D */
+    uint8_t  bit;
+    uint8_t  is_tx;
+    uint16_t mux_reg;
+    uint8_t  mux_val;
+    uint8_t  pull_areg;
+} b85_uart_pin_t;
+
+static const b85_uart_pin_t B85_UART_PINS[] = {
+    /* TX pins */
+    { 0x02, 0, 2, 1, 0x05A8, 0x10, 0x0E }, /* PA2 */
+    { 0x09, 1, 1, 1, 0x05AA, 0x04, 0x10 }, /* PB1 (default) */
+    { 0x12, 2, 2, 1, 0x05AC, 0x10, 0x12 }, /* PC2 */
+    { 0x18, 3, 0, 1, 0x05AE, 0x02, 0x14 }, /* PD0 */
+    { 0x1B, 3, 3, 1, 0x05AE, 0x80, 0x14 }, /* PD3 */
+    { 0x1F, 3, 7, 1, 0x05AF, 0x80, 0x15 }, /* PD7 */
+    /* RX pins */
+    { 0x00, 0, 0, 0, 0x05A8, 0x02, 0x0E }, /* PA0 (default) */
+    { 0x08, 1, 0, 0, 0x05AA, 0x01, 0x10 }, /* PB0 */
+    { 0x0F, 1, 7, 0, 0x05AB, 0x80, 0x11 }, /* PB7 */
+    { 0x13, 2, 3, 0, 0x05AC, 0x40, 0x12 }, /* PC3 */
+    { 0x15, 2, 5, 0, 0x05AD, 0x04, 0x13 }, /* PC5 */
+    { 0x1E, 3, 6, 0, 0x05AF, 0x10, 0x15 }, /* PD6 */
+};
+
+static const b85_uart_pin_t *find_b85_pin(uint8_t id, uint8_t is_tx) {
+    for (size_t i = 0; i < sizeof(B85_UART_PINS) / sizeof(B85_UART_PINS[0]); i++) {
+        if (B85_UART_PINS[i].id == id && B85_UART_PINS[i].is_tx == is_tx) {
+            return &B85_UART_PINS[i];
+        }
+    }
+    return NULL;
+}
+
+static bool rmt_ana_read(uint8_t addr, uint8_t *out) {
+    uint8_t cmd[2] = {0x40, 0x00};
+    tlsr_sws_rmt_write(0x00B8, &addr, 1);
+    tlsr_sws_rmt_write(0x00BA, &cmd[0], 1);
+    esp_rom_delay_us(50);
+    bool ok = tlsr_sws_rmt_read(0x00B9, out, 1, NULL);
+    tlsr_sws_rmt_write(0x00BA, &cmd[1], 1);
+    return ok;
+}
+
+static void rmt_ana_write(uint8_t addr, uint8_t val) {
+    uint8_t buf[2] = {addr, val};
+    uint8_t cmd[2] = {0x60, 0x00};
+    tlsr_sws_rmt_write(0x00B8, buf, 2);
+    tlsr_sws_rmt_write(0x00BA, &cmd[0], 1);
+    esp_rom_delay_us(50);
+    tlsr_sws_rmt_write(0x00BA, &cmd[1], 1);
+}
+
+static void rmt_set_pin_uart(const b85_uart_pin_t *p) {
+    uint8_t mask = (uint8_t)(1U << p->bit);
+    uint8_t v = 0;
+
+    if (p->group == 0 || p->group == 3) {
+        uint16_t ie_reg = (p->group == 0) ? 0x0581 : 0x0599;
+        if (tlsr_sws_rmt_read(ie_reg, &v, 1, NULL)) {
+            v |= mask;
+            tlsr_sws_rmt_write(ie_reg, &v, 1);
+        }
+    } else {
+        uint8_t ie_areg = (p->group == 1) ? 0xBD : 0xC0;
+        if (rmt_ana_read(ie_areg, &v)) {
+            rmt_ana_write(ie_areg, (uint8_t)(v | mask));
+        }
+    }
+
+    uint8_t shift = (uint8_t)((p->bit & 3U) * 2U);
+    if (rmt_ana_read(p->pull_areg, &v)) {
+        v = (uint8_t)((v & ~(0x03U << shift)) | (0x03U << shift)); /* 10K pull-up */
+        rmt_ana_write(p->pull_areg, v);
+    }
+
+    if (tlsr_sws_rmt_read(p->mux_reg, &v, 1, NULL)) {
+        v = (uint8_t)((v & ~(0x03U << shift)) | p->mux_val);
+        tlsr_sws_rmt_write(p->mux_reg, &v, 1);
+    }
+
+    uint16_t gpio_reg = (uint16_t)(0x0586U + (p->group * 8U));
+    if (tlsr_sws_rmt_read(gpio_reg, &v, 1, NULL)) {
+        v &= (uint8_t)~mask;
+        tlsr_sws_rmt_write(gpio_reg, &v, 1);
+    }
+}
+
+static void rmt_release_pin_gpio(const b85_uart_pin_t *p) {
+    uint8_t mask = (uint8_t)(1U << p->bit);
+    uint8_t v = 0;
+    uint16_t gpio_reg = (uint16_t)(0x0586U + (p->group * 8U));
+    if (tlsr_sws_rmt_read(gpio_reg, &v, 1, NULL)) {
+        v |= mask;
+        tlsr_sws_rmt_write(gpio_reg, &v, 1);
+    }
+}
+
+static bool rmt_remap_uart_pins(tlsr_ctx_t *ctx, const b85_uart_pin_t *tx, const b85_uart_pin_t *rx) {
+    tlsr_sws_uart_end();
+    if (!tlsr_sws_rmt_init(ctx->pin_sws, 50, 200, 120)) {
+        return false;
+    }
+    if (tx->id != B85_PIN_PB1) {
+        rmt_release_pin_gpio(find_b85_pin(B85_PIN_PB1, 1));
+    }
+    if (rx->id != B85_PIN_PA0) {
+        rmt_release_pin_gpio(find_b85_pin(B85_PIN_PA0, 0));
+    }
+    rmt_set_pin_uart(tx);
+    rmt_set_pin_uart(rx);
+    tlsr_sws_rmt_deinit();
+    return true;
+}
+
 bool tlsr_flasher_begin(tlsr_ctx_t *ctx) {
+    return tlsr_flasher_begin_uart_pins(ctx, B85_PIN_PB1, B85_PIN_PA0);
+}
+
+bool tlsr_flasher_begin_uart_pins(tlsr_ctx_t *ctx, uint8_t tx_pin_id, uint8_t rx_pin_id) {
     ctx->is_connected = false;
     ctx->chip_erased = false;
     ctx->sws_only = false;
     ctx->debug_len = 0;
+
+    const b85_uart_pin_t *tx = find_b85_pin(tx_pin_id, 1);
+    const b85_uart_pin_t *rx = find_b85_pin(rx_pin_id, 0);
+    if (!tx || !rx) {
+        ctx->debug_buf[0] = 0xE4;
+        ctx->debug_len = 1;
+        return false;
+    }
 
     tlsr_sws_activate(ctx, 500, true);
     tlsr_sws_uart_write1(ctx, 0x0602, 0x05);
@@ -258,6 +390,14 @@ bool tlsr_flasher_begin(tlsr_ctx_t *ctx) {
 
     tlsr_sws_uart_write1(ctx, 0x0602, 0x88);
     vTaskDelay(pdMS_TO_TICKS(100));
+
+    if (tx->id != B85_PIN_PB1 || rx->id != B85_PIN_PA0) {
+        if (!rmt_remap_uart_pins(ctx, tx, rx)) {
+            ctx->debug_buf[0] = 0xE5;
+            ctx->debug_len = 1;
+            return false;
+        }
+    }
 
     tlsr_sws_port_for_module(ctx);
     vTaskDelay(pdMS_TO_TICKS(100));

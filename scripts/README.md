@@ -12,12 +12,13 @@ Write a binary image to target flash.
 
 ```bash
 python3 telink_flash.py -p <PORT> firmware.bin
+python3 telink_flash.py -p <PORT> --target-tx PC2 --target-rx PC3 firmware.bin
 python3 telink_flash.py -p <PORT> --mode sws firmware.bin
 python3 telink_flash.py -p <PORT> --chip-erase firmware.bin
 python3 telink_flash.py -p <PORT> --offset 0x10000 app.bin
 ```
 
-Options: `--port/-p`, `--baud/-b`, `--mode {uart,sws}` (default `uart`), `--offset`, `--chunk-size` (1–1024, default 1024), `--chip-erase` (offset 0 only), `--no-power-cycle`.
+Options: `--port/-p`, `--baud/-b`, `--mode {uart,sws}` (default `uart`), `--target-tx` (`PA2,PB1,PC2,PD0,PD3,PD7`, default `PB1`), `--target-rx` (`PA0,PB0,PB7,PC3,PC5,PD6`, default `PA0`), `--offset`, `--chunk-size` (1–1024, default 1024), `--chip-erase` (offset 0 only), `--no-power-cycle`.
 
 ## `telink_dump.py`
 
@@ -25,11 +26,12 @@ Read target flash to a file.
 
 ```bash
 python3 telink_dump.py -p <PORT> -s 512k -o dump.bin
+python3 telink_dump.py -p <PORT> --target-tx PC2 --target-rx PC3 -s 512k -o dump.bin
 python3 telink_dump.py -p <PORT> --mode sws -s 512k -o dump.bin
 python3 telink_dump.py -p <PORT> --offset 0x10000 -s 64k -o part.bin
 ```
 
-Options: `--port/-p`, `--baud/-b`, `--mode {uart,sws}` (default `uart`), `--size/-s` (default `512k`), `--offset`, `--output/-o`, `--no-power-cycle`.
+Options: `--port/-p`, `--baud/-b`, `--mode {uart,sws}` (default `uart`), `--target-tx` (`PA2,PB1,PC2,PD0,PD3,PD7`, default `PB1`), `--target-rx` (`PA0,PB0,PB7,PC3,PC5,PD6`, default `PA0`), `--size/-s` (default `512k`), `--offset`, `--output/-o`, `--no-power-cycle`.
 
 ## `telink_sws_debug.py`
 

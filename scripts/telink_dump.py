@@ -109,8 +109,21 @@ def main():
     parser.add_argument("--offset", default="0", help="Starting flash offset in hex or dec (default: 0)")
     parser.add_argument("--output", "-o", default="firmware_dump.bin", help="Output binary path (default: firmware_dump.bin)")
     parser.add_argument("--mode", choices=["uart", "sws"], default="uart", help="Transport mode: uart (default, 1M baud) or sws (SWS-only mailbox)")
+    parser.add_argument("--target-tx", default="PB1", help="Target UART TX pin (PA2,PB1,PC2,PD0,PD3,PD7; default: PB1)")
+    parser.add_argument("--target-rx", default="PA0", help="Target UART RX pin (PA0,PB0,PB7,PC3,PC5,PD6; default: PA0)")
     parser.add_argument("--no-power-cycle", action="store_true", help="Skip target power cycling")
     args = parser.parse_args()
+
+    tx_pins = {"PA2": 0x02, "PB1": 0x09, "PC2": 0x12, "PD0": 0x18, "PD3": 0x1B, "PD7": 0x1F}
+    rx_pins = {"PA0": 0x00, "PB0": 0x08, "PB7": 0x0F, "PC3": 0x13, "PC5": 0x15, "PD6": 0x1E}
+    tx_name = args.target_tx.upper()
+    rx_name = args.target_rx.upper()
+    if tx_name not in tx_pins:
+        print(f"[-] Invalid --target-tx '{args.target_tx}'. Valid: {', '.join(tx_pins)}")
+        sys.exit(1)
+    if rx_name not in rx_pins:
+        print(f"[-] Invalid --target-rx '{args.target_rx}'. Valid: {', '.join(rx_pins)}")
+        sys.exit(1)
 
     target_size = parse_size(args.size)
     start_offset = int(args.offset, 0)
@@ -144,8 +157,12 @@ def main():
         wait_for_esp_response(ser, timeout=0.3)
         time.sleep(0.1)
 
-    print(f"[*] Connecting to target (mode={args.mode})...")
-    send_esp_cmd(ser, CMD_SELECT_TLSR, bytes([1 if args.mode == "sws" else 0]))
+    if args.mode == "sws":
+        print("[*] Connecting to target (mode=sws)...")
+        send_esp_cmd(ser, CMD_SELECT_TLSR, bytes([1]))
+    else:
+        print(f"[*] Connecting to target (mode=uart, tx={tx_name}, rx={rx_name})...")
+        send_esp_cmd(ser, CMD_SELECT_TLSR, bytes([0, tx_pins[tx_name], rx_pins[rx_name]]))
     cmd, ans = wait_for_esp_response(ser, timeout=5.0)
     if cmd != CMD_SELECT_TLSR or not ans or ans[0] != 1 or len(ans) < 7:
         print("[-] Failed to connect to target MCU.")

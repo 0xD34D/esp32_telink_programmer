@@ -201,9 +201,14 @@ static void dispatch_cmd(uint8_t cmd, const uint8_t *data, uint32_t len) {
         case CMD_SELECT_TLSR:
             ensure_ctx();
             {
-                bool use_sws = (len >= 1 && data[0] == 1);
-                bool ok = use_sws ? tlsr_flasher_begin_sws(&s_ctx)
-                                  : tlsr_flasher_begin(&s_ctx);
+                bool ok;
+                if (len >= 1 && data[0] == 1) {
+                    ok = tlsr_flasher_begin_sws(&s_ctx);
+                } else if (len >= 3 && data[0] == 0) {
+                    ok = tlsr_flasher_begin_uart_pins(&s_ctx, data[1], data[2]);
+                } else {
+                    ok = tlsr_flasher_begin(&s_ctx);
+                }
                 if (ok) {
                     resp[0] = 1;
                     resp[1] = s_ctx.version;

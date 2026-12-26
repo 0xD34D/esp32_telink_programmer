@@ -9,6 +9,7 @@
 void tlsr_flasher_init(tlsr_ctx_t *ctx, int8_t sws_pin, int8_t txd_pin,
                        int8_t rxd_pin, int8_t reset_pin);
 bool tlsr_flasher_begin(tlsr_ctx_t *ctx);
+bool tlsr_flasher_begin_uart_pins(tlsr_ctx_t *ctx, uint8_t tx_pin_id, uint8_t rx_pin_id);
 bool tlsr_flasher_begin_sws(tlsr_ctx_t *ctx);
 void tlsr_flasher_end(tlsr_ctx_t *ctx);
 
