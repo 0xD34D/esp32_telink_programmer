@@ -72,6 +72,7 @@ def main():
     parser.add_argument("--offset", default="0", help="Starting flash offset in hex or dec (default: 0)")
     parser.add_argument("--chunk-size", type=int, default=CHUNK_SIZE, help=f"Write chunk size, 1..1024 (default: {CHUNK_SIZE})")
     parser.add_argument("--chip-erase", action="store_true", help="Erase entire flash once before writing (requires --offset 0)")
+    parser.add_argument("--mode", choices=["uart", "sws"], default="uart", help="Transport mode: uart (default, 1M baud) or sws (SWS-only mailbox)")
     parser.add_argument("--no-power-cycle", action="store_true", help="Skip target power cycling")
     args = parser.parse_args()
 
@@ -131,12 +132,15 @@ def main():
         wait_for_esp_response(ser, timeout=0.5)
         time.sleep(0.1)
 
-    print("[*] Connecting to target...")
-    send_esp_cmd(ser, CMD_SELECT_TLSR)
+    print(f"[*] Connecting to target (mode={args.mode})...")
+    send_esp_cmd(ser, CMD_SELECT_TLSR, bytes([1 if args.mode == "sws" else 0]))
     cmd, ans = wait_for_esp_response(ser, timeout=15.0)
     if cmd != CMD_SELECT_TLSR or not ans or ans[0] != 1 or len(ans) < 7:
         print("[-] Failed to connect to target MCU.")
-        print("[-] Check SWS, RST, TX (PB1), RX (PA0), 3.3V, and GND wiring.")
+        if args.mode == "sws":
+            print("[-] Check SWS, RST, 3.3V, and GND wiring.")
+        else:
+            print("[-] Check SWS, RST, TX (PB1), RX (PA0), 3.3V, and GND wiring.")
         ser.close()
         sys.exit(1)
 

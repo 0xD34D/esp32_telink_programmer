@@ -18,6 +18,7 @@ typedef struct {
     uint32_t flash_size;
     bool     is_connected;
     bool     chip_erased;
+    bool     sws_only;
     uint8_t  debug_buf[64];
     size_t   debug_len;
 } tlsr_ctx_t;

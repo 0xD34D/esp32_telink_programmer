@@ -186,6 +186,14 @@ static inline int sws_bb_read_pin(int pin) {
 #endif
 }
 
+static inline void sws_bb_set_pp(int pin) {
+    GPIO.pin[pin].pad_driver = 0;
+}
+
+static inline void sws_bb_set_od(int pin) {
+    GPIO.pin[pin].pad_driver = 1;
+}
+
 static inline void sws_bb_send_bit(int pin, uint8_t bit, uint32_t u1, uint32_t u4) {
     sws_bb_set_low(pin);
     sws_bb_delay_cycles(bit ? u4 : u1);
@@ -219,6 +227,7 @@ static void sws_bb_write_mem(int pin, uint32_t addr, const uint8_t *data, size_t
     sws_bb_configure_od(pin);
 
     portENTER_CRITICAL(&s_sws_mux);
+    sws_bb_set_pp(pin);
     sws_bb_send_byte(pin, 0x5A, true, u1, u4);
     sws_bb_send_byte(pin, (uint8_t)(addr >> 16), false, u1, u4);
     sws_bb_send_byte(pin, (uint8_t)(addr >> 8), false, u1, u4);
@@ -228,6 +237,7 @@ static void sws_bb_write_mem(int pin, uint32_t addr, const uint8_t *data, size_t
         sws_bb_send_byte(pin, data[i], false, u1, u4);
     }
     sws_bb_send_stop(pin, u1, u4);
+    sws_bb_set_od(pin);
     portEXIT_CRITICAL(&s_sws_mux);
 }
 
@@ -241,7 +251,7 @@ static bool sws_bb_read_byte(int pin, uint8_t *out_byte, uint32_t u1, uint32_t t
 
     uint32_t t_rel = esp_cpu_get_cycle_count();
     while (sws_bb_read_pin(pin) == 0) {
-        if ((esp_cpu_get_cycle_count() - t_rel) > 2400) {
+        if ((esp_cpu_get_cycle_count() - t_rel) > 8000) {
             if (dbg_pulses) dbg_pulses[0] = 0xEEEE;
             return false;
         }
@@ -291,6 +301,31 @@ static bool sws_bb_read_byte(int pin, uint8_t *out_byte, uint32_t u1, uint32_t t
     return true;
 }
 
+static bool sws_bb_read_one(tlsr_ctx_t *ctx, uint32_t cur_addr, uint8_t *out,
+                            uint32_t u1, uint32_t u4, uint32_t threshold, bool save_dbg) {
+    bool ok = false;
+    for (int attempt = 0; attempt < 4 && !ok; attempt++) {
+        portENTER_CRITICAL(&s_sws_mux);
+        sws_bb_set_pp(ctx->pin_sws);
+        sws_bb_send_byte(ctx->pin_sws, 0x5A, true, u1, u4);
+        sws_bb_send_byte(ctx->pin_sws, (uint8_t)(cur_addr >> 16), false, u1, u4);
+        sws_bb_send_byte(ctx->pin_sws, (uint8_t)(cur_addr >> 8), false, u1, u4);
+        sws_bb_send_byte(ctx->pin_sws, (uint8_t)cur_addr, false, u1, u4);
+        sws_bb_send_byte(ctx->pin_sws, 0x80, false, u1, u4); /* 0x80 = READ */
+        sws_bb_set_od(ctx->pin_sws);
+        ok = sws_bb_read_byte(ctx->pin_sws, out, u1, threshold,
+                              (save_dbg || attempt > 0) ? (uint16_t *)ctx->debug_buf : NULL);
+        sws_bb_set_pp(ctx->pin_sws);
+        sws_bb_send_stop(ctx->pin_sws, u1, u4);
+        sws_bb_set_od(ctx->pin_sws);
+        portEXIT_CRITICAL(&s_sws_mux);
+        if (!ok) {
+            esp_rom_delay_us(20);
+        }
+    }
+    return ok;
+}
+
 bool tlsr_sws_read_mem(tlsr_ctx_t *ctx, uint32_t addr, uint8_t *data, size_t len) {
     if (ctx == NULL || len == 0 || data == NULL || ctx->pin_sws < 0) return false;
 
@@ -301,24 +336,28 @@ bool tlsr_sws_read_mem(tlsr_ctx_t *ctx, uint32_t addr, uint8_t *data, size_t len
     }
 
     const uint32_t mhz = cpu_mhz();
-    const uint32_t u1 = (mhz * 5) / 4;
-    const uint32_t u4 = mhz * 5;
-    const uint32_t threshold = (mhz * 25) / 8;
+    const uint32_t u1 = mhz * 5;
+    const uint32_t u4 = mhz * 20;
+    const uint32_t threshold = mhz * 12;
 
     for (size_t i = 0; i < len; i++) {
         uint32_t cur_addr = addr + (uint32_t)i;
-        portENTER_CRITICAL(&s_sws_mux);
-        sws_bb_send_byte(ctx->pin_sws, 0x5A, true, u1, u4);
-        sws_bb_send_byte(ctx->pin_sws, (uint8_t)(cur_addr >> 16), false, u1, u4);
-        sws_bb_send_byte(ctx->pin_sws, (uint8_t)(cur_addr >> 8), false, u1, u4);
-        sws_bb_send_byte(ctx->pin_sws, (uint8_t)cur_addr, false, u1, u4);
-        sws_bb_send_byte(ctx->pin_sws, 0x80, false, u1, u4); /* 0x80 = READ */
-        bool ok = sws_bb_read_byte(ctx->pin_sws, &data[i], u1, threshold,
-                                   (i == 0) ? (uint16_t *)ctx->debug_buf : NULL);
-        sws_bb_send_stop(ctx->pin_sws, u1, u4);
-        portEXIT_CRITICAL(&s_sws_mux);
-
-        if (!ok) return false;
+        uint8_t v1 = 0, v2 = 0;
+        bool matched = false;
+        for (int tries = 0; tries < 6 && !matched; tries++) {
+            if (!sws_bb_read_one(ctx, cur_addr, &v1, u1, u4, threshold, i == 0 && tries == 0)) {
+                continue;
+            }
+            if (!sws_bb_read_one(ctx, cur_addr, &v2, u1, u4, threshold, false)) {
+                continue;
+            }
+            if (v1 == v2) {
+                data[i] = v1;
+                matched = true;
+            }
+        }
+        if (!matched) return false;
+        if ((i & 31) == 31) vTaskDelay(1);
     }
 
     return true;
@@ -327,7 +366,7 @@ bool tlsr_sws_read_mem(tlsr_ctx_t *ctx, uint32_t addr, uint8_t *data, size_t len
 bool tlsr_sws_write_mem(tlsr_ctx_t *ctx, uint32_t addr, const uint8_t *data, size_t len) {
     if (ctx == NULL || len == 0 || data == NULL || ctx->pin_sws < 0) return false;
     const uint32_t mhz = cpu_mhz();
-    sws_bb_write_mem(ctx->pin_sws, addr, data, len, (mhz * 5) / 4, mhz * 5);
+    sws_bb_write_mem(ctx->pin_sws, addr, data, len, mhz * 5, mhz * 20);
     return true;
 }
 
@@ -370,12 +409,12 @@ bool tlsr_sws_attach_passive(tlsr_ctx_t *ctx) {
     vTaskDelay(pdMS_TO_TICKS(2));
 
     const uint32_t mhz = cpu_mhz();
-    uint8_t div30 = 30;
-    sws_bb_write_mem(ctx->pin_sws, 0x00B2, &div30, 1, (mhz * 5) / 4, mhz * 5);
+    uint8_t div = 127;
+    sws_bb_write_mem(ctx->pin_sws, 0x00B2, &div, 1, mhz * 4, mhz * 16);
     esp_rom_delay_us(50);
 
     uint8_t b2_val = 0;
-    if (tlsr_sws_read_mem(ctx, 0x00B2, &b2_val, 1) && b2_val == 30) {
+    if (tlsr_sws_read_mem(ctx, 0x00B2, &b2_val, 1) && b2_val == 127) {
         uint8_t cid[2] = {0};
         if (tlsr_sws_read_mem(ctx, 0x007E, cid, 2)) {
             ctx->chip_id = (uint16_t)(cid[0] | ((uint16_t)cid[1] << 8));

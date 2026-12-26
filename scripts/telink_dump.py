@@ -108,6 +108,7 @@ def main():
     parser.add_argument("--size", "-s", default="512k", help="Flash size to dump (e.g. 512k, 1M; default: 512k)")
     parser.add_argument("--offset", default="0", help="Starting flash offset in hex or dec (default: 0)")
     parser.add_argument("--output", "-o", default="firmware_dump.bin", help="Output binary path (default: firmware_dump.bin)")
+    parser.add_argument("--mode", choices=["uart", "sws"], default="uart", help="Transport mode: uart (default, 1M baud) or sws (SWS-only mailbox)")
     parser.add_argument("--no-power-cycle", action="store_true", help="Skip target power cycling")
     args = parser.parse_args()
 
@@ -143,8 +144,8 @@ def main():
         wait_for_esp_response(ser, timeout=0.3)
         time.sleep(0.1)
 
-    print("[*] Connecting to target...")
-    send_esp_cmd(ser, CMD_SELECT_TLSR)
+    print(f"[*] Connecting to target (mode={args.mode})...")
+    send_esp_cmd(ser, CMD_SELECT_TLSR, bytes([1 if args.mode == "sws" else 0]))
     cmd, ans = wait_for_esp_response(ser, timeout=5.0)
     if cmd != CMD_SELECT_TLSR or not ans or ans[0] != 1 or len(ans) < 7:
         print("[-] Failed to connect to target MCU.")

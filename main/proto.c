@@ -200,22 +200,27 @@ static void dispatch_cmd(uint8_t cmd, const uint8_t *data, uint32_t len) {
 
         case CMD_SELECT_TLSR:
             ensure_ctx();
-            if (tlsr_flasher_begin(&s_ctx)) {
-                resp[0] = 1;
-                resp[1] = s_ctx.version;
-                resp[2] = (uint8_t)s_ctx.chip_id;
-                resp[3] = (uint8_t)(s_ctx.chip_id >> 8);
-                resp[4] = (uint8_t)(s_ctx.jedec_id >> 16);
-                resp[5] = (uint8_t)(s_ctx.jedec_id >> 8);
-                resp[6] = (uint8_t)s_ctx.jedec_id;
-                send_answer(cmd, resp, 7);
-                s_flash_offset = 0;
-                led_status_blink(2);
-            } else {
-                resp[0] = 0;
-                size_t dlen = (s_ctx.debug_len > 32) ? 32 : s_ctx.debug_len;
-                if (dlen > 0) memcpy(resp + 1, s_ctx.debug_buf, dlen);
-                send_answer(cmd, resp, (uint32_t)(1 + dlen));
+            {
+                bool use_sws = (len >= 1 && data[0] == 1);
+                bool ok = use_sws ? tlsr_flasher_begin_sws(&s_ctx)
+                                  : tlsr_flasher_begin(&s_ctx);
+                if (ok) {
+                    resp[0] = 1;
+                    resp[1] = s_ctx.version;
+                    resp[2] = (uint8_t)s_ctx.chip_id;
+                    resp[3] = (uint8_t)(s_ctx.chip_id >> 8);
+                    resp[4] = (uint8_t)(s_ctx.jedec_id >> 16);
+                    resp[5] = (uint8_t)(s_ctx.jedec_id >> 8);
+                    resp[6] = (uint8_t)s_ctx.jedec_id;
+                    send_answer(cmd, resp, 7);
+                    s_flash_offset = 0;
+                    led_status_blink(2);
+                } else {
+                    resp[0] = 0;
+                    size_t dlen = (s_ctx.debug_len > 32) ? 32 : s_ctx.debug_len;
+                    if (dlen > 0) memcpy(resp + 1, s_ctx.debug_buf, dlen);
+                    send_answer(cmd, resp, (uint32_t)(1 + dlen));
+                }
             }
             break;
 
