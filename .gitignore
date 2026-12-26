@@ -1,0 +1,33 @@
+# editors/ides
+.cproject
+.dep/
+.project
+.settings/
+.vscode/
+build/
+
+# files being edited
+*~
+
+# make and build files
+*.lst
+*.o
+*.eep
+*.lss
+*.map
+*.sym
+*.elf
+*.bin
+
+# ESP-IDF build outputs
+managed_components/
+sdkconfig
+sdkconfig.old
+esp32/build/
+esp32/managed_components/
+esp32/sdkconfig
+esp32/sdkconfig.old
+
+# Python
+__pycache__/
+*.pyc

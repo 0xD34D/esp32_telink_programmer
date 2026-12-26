@@ -1,0 +1,13 @@
+# Default target: ESP32-C3
+CONFIG_IDF_TARGET="esp32c3"
+
+# Performance / timing consistency for bit-banged SWS
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y
+
+# Keep console output off the binary protocol USB-Serial-JTAG link by default
+# (logs go to UART0 or are suppressed on boards sharing USB-Serial-JTAG).
+CONFIG_ESP_CONSOLE_NONE=y
+CONFIG_LOG_DEFAULT_LEVEL_NONE=y
+
+# FreeRTOS tick rate (1 ms resolution)
+CONFIG_FREERTOS_HZ=1000

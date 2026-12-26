@@ -1,0 +1,22 @@
+idf_component_register(
+    SRCS
+        "main.c"
+        "usb_link.c"
+        "proto.c"
+        "power_ctrl.c"
+        "led_status.c"
+        "tlsr_sws.c"
+        "tlsr_flasher.c"
+    INCLUDE_DIRS
+        "."
+    REQUIRES
+        driver
+        esp_driver_gpio
+        esp_driver_uart
+        esp_driver_ledc
+        esp_driver_usb_serial_jtag
+        esp_timer
+        freertos
+        esp_hw_support
+        esp_system
+)
